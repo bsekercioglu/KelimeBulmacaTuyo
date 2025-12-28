@@ -1,0 +1,347 @@
+@{
+    ViewData["Title"] = "Ana Sayfa";
+}
+
+<!-- Loading Overlay -->
+<div id="loadingOverlay" class="loading-overlay">
+    <div class="loading-content">
+        <div class="loading-spinner"></div>
+        <h2>Kelime Sözlüğü Yükleniyor...</h2>
+        <p>Lütfen bekleyiniz</p>
+        <div class="progress-bar-container">
+            <div class="progress-bar" id="progressBar"></div>
+        </div>
+        <div class="loading-status" id="loadingStatus">@ViewBag.ToplamKelime kelime yükleniyor...</div>
+    </div>
+</div>
+
+<div class="main-content" id="mainContent" style="display: none;">
+    <div class="input-section">
+        <h2>Kelime Bulmaca Tüyo Sistemi</h2>
+        <div class="input-group">
+            <label for="harfSayisi">Harf Sayısı:</label>
+            <input type="number" id="harfSayisi" min="3" max="15" value="5" />
+            <button id="kelimeUret" class="btn-primary">Kelimeleri Üret</button>
+        </div>
+        <div id="loading" class="loading" style="display: none;">
+            Kelimeler yükleniyor...
+        </div>
+        <div id="error" class="error" style="display: none;"></div>
+    </div>
+
+    <div id="kelimeGrid" class="kelime-grid" style="display: none;">
+        <h3>Bulunan Kelimeler:</h3>
+        <div id="kelimeSayisi" class="kelime-sayisi"></div>
+        <div id="kelimeListesi" class="kelime-listesi"></div>
+    </div>
+
+    <div id="filtreBilgisi" class="filtre-bilgisi" style="display: none;">
+        <h3>Aktif Filtreler:</h3>
+        <div id="aktifFiltreler"></div>
+        <div id="yasakHarfler" style="margin-top: 15px;"></div>
+        <button id="filtreleriTemizle" class="btn-secondary">Filtreleri Temizle</button>
+        <div style="margin-top: 10px; font-size: 12px; color: #666;">
+            <strong>Kullanım:</strong> Tek tık = Pozisyonda olması gereken harf (yeşil) | Sağ tık = Kullanılmaması gereken harf (kırmızı)
+        </div>
+    </div>
+
+    <div class="istatistik-bolumu">
+        <h3>Sözlük İstatistikleri</h3>
+        <div class="istatistik-container">
+            <div class="toplam-kelime">
+                <span class="istatistik-label">Toplam Kelime:</span>
+                <span class="istatistik-deger">@ViewBag.ToplamKelime</span>
+            </div>
+            <div class="harf-sayisi-istatistikleri">
+                <h4>Harf Sayılarına Göre Kelime Dağılımı:</h4>
+                <div class="istatistik-grid">
+                    @if (ViewBag.Istatistikler != null)
+                    {
+                        var istatistikler = (Dictionary<int, int>)ViewBag.Istatistikler;
+                        foreach (var istatistik in istatistikler)
+                        {
+                            <div class="istatistik-item">
+                                <span class="harf-sayisi">@istatistik.Key Harf:</span>
+                                <span class="kelime-sayisi">@istatistik.Value</span>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        // Sayfa yüklendiğinde loading ekranını gizle ve içeriği göster
+        window.addEventListener('DOMContentLoaded', function() {
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            const mainContent = document.getElementById('mainContent');
+            
+            // Progress bar animasyonu
+            const progressBar = document.getElementById('progressBar');
+            let progress = 0;
+            const totalWords = @ViewBag.ToplamKelime || 0;
+            
+            // Simüle edilmiş progress bar (gerçek yükleme zaten tamamlandı)
+            const interval = setInterval(function() {
+                progress += Math.random() * 15;
+                if (progress > 100) {
+                    progress = 100;
+                    clearInterval(interval);
+                    
+                    // Progress tamamlandıktan sonra içeriği göster
+                    setTimeout(function() {
+                        loadingOverlay.style.opacity = '0';
+                        setTimeout(function() {
+                            loadingOverlay.style.display = 'none';
+                            mainContent.style.display = 'block';
+                            // Fade-in efekti
+                            mainContent.style.opacity = '0';
+                            let opacity = 0;
+                            const fadeInterval = setInterval(function() {
+                                opacity += 0.1;
+                                mainContent.style.opacity = opacity;
+                                if (opacity >= 1) {
+                                    clearInterval(fadeInterval);
+                                }
+                            }, 30);
+                        }, 300);
+                    }, 500);
+                }
+                progressBar.style.width = progress + '%';
+                
+                // Kelime sayısını güncelle
+                const loadedWords = Math.floor((progress / 100) * totalWords);
+                document.getElementById('loadingStatus').textContent = loadedWords + ' kelime yüklendi...';
+            }, 50);
+        });
+
+        let seciliPozisyonlar = new Map(); // pozisyon -> harf mapping (yeşil - pozisyonda olması gereken)
+        let yasakHarfler = new Set(); // kırmızı - kullanılmaması gereken harfler
+
+        document.getElementById('kelimeUret').addEventListener('click', kelimeleriYukle);
+        document.getElementById('harfSayisi').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                kelimeleriYukle();
+            }
+        });
+        document.getElementById('filtreleriTemizle').addEventListener('click', filtreleriTemizle);
+
+        function kelimeleriYukle() {
+            const harfSayisi = parseInt(document.getElementById('harfSayisi').value);
+            
+            if (harfSayisi < 3 || harfSayisi > 15) {
+                showError('Harf sayısı 3 ile 15 arasında olmalıdır.');
+                return;
+            }
+
+            const loadingEl = document.getElementById('loading');
+            const errorEl = document.getElementById('error');
+            const gridEl = document.getElementById('kelimeGrid');
+            
+            loadingEl.style.display = 'block';
+            errorEl.style.display = 'none';
+            gridEl.style.display = 'none';
+
+            const pozisyonListesi = Array.from(seciliPozisyonlar.entries()).map(([poz, harf]) => `${poz}:${harf}`);
+            const yasakHarflerListesi = Array.from(yasakHarfler);
+
+            fetch('/Home/KelimeleriGetir', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    harfSayisi: harfSayisi,
+                    seciliPozisyonlar: pozisyonListesi,
+                    yasakHarfler: yasakHarflerListesi
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                loadingEl.style.display = 'none';
+                if (data.success) {
+                    kelimeleriGoster(data.kelimeler, harfSayisi);
+                    gridEl.style.display = 'block';
+                } else {
+                    showError(data.message || 'Bir hata oluştu.');
+                }
+            })
+            .catch(error => {
+                loadingEl.style.display = 'none';
+                showError('Sunucu hatası: ' + error.message);
+            });
+        }
+
+        function kelimeleriGoster(kelimeler, harfSayisi) {
+            const listeEl = document.getElementById('kelimeListesi');
+            const sayiEl = document.getElementById('kelimeSayisi');
+            
+            sayiEl.textContent = `Toplam ${kelimeler.length} kelime bulundu`;
+
+            if (kelimeler.length === 0) {
+                listeEl.innerHTML = '<p class="no-results">Bu kriterlere uygun kelime bulunamadı.</p>';
+                return;
+            }
+
+            // Kelimeleri grid formatında göster
+            listeEl.innerHTML = '';
+            kelimeler.forEach(kelime => {
+                const kelimeDiv = document.createElement('div');
+                kelimeDiv.className = 'kelime-item';
+                
+                for (let i = 0; i < kelime.length; i++) {
+                    const harfSpan = document.createElement('span');
+                    harfSpan.className = 'harf-kutusu';
+                    harfSpan.textContent = kelime[i];
+                    harfSpan.dataset.pozisyon = i;
+                    harfSpan.dataset.harf = kelime[i];
+                    
+                    // Eğer bu pozisyon seçiliyse, vurgula
+                    if (seciliPozisyonlar.has(i) && seciliPozisyonlar.get(i) === kelime[i]) {
+                        harfSpan.classList.add('secili');
+                    }
+                    
+                    // Eğer bu harf yasaklıysa, kırmızı yap
+                    if (yasakHarfler.has(kelime[i])) {
+                        harfSpan.classList.add('yasak');
+                    }
+                    
+                    // Tek tık - pozisyonda olması gereken harf
+                    harfSpan.addEventListener('click', function(e) {
+                        e.preventDefault();
+                        harfSecildi(i, kelime[i], harfSayisi);
+                    });
+                    
+                    // Sağ tık - kullanılmaması gereken harf
+                    harfSpan.addEventListener('contextmenu', function(e) {
+                        e.preventDefault();
+                        harfYasaklandi(kelime[i], harfSayisi);
+                    });
+                    
+                    kelimeDiv.appendChild(harfSpan);
+                }
+                
+                listeEl.appendChild(kelimeDiv);
+            });
+        }
+
+        function harfSecildi(pozisyon, harf, harfSayisi) {
+            // Eğer bu harf yasaklı listesindeyse, önce yasak listesinden çıkar
+            if (yasakHarfler.has(harf)) {
+                yasakHarfler.delete(harf);
+            }
+            
+            // Aynı pozisyon ve harfe tıklanırsa seçimi kaldır
+            if (seciliPozisyonlar.has(pozisyon) && seciliPozisyonlar.get(pozisyon) === harf) {
+                seciliPozisyonlar.delete(pozisyon);
+            } else {
+                // Yeni seçim yap
+                seciliPozisyonlar.set(pozisyon, harf);
+            }
+            
+            filtreBilgisiniGuncelle();
+            kelimeleriYukle();
+        }
+
+        function harfYasaklandi(harf, harfSayisi) {
+            // Eğer bu harf pozisyon seçimlerindeyse, önce oradan çıkar
+            const pozisyonlariTemizle = [];
+            seciliPozisyonlar.forEach((h, poz) => {
+                if (h === harf) {
+                    pozisyonlariTemizle.push(poz);
+                }
+            });
+            pozisyonlariTemizle.forEach(poz => seciliPozisyonlar.delete(poz));
+            
+            // Yasak listesine ekle veya çıkar
+            if (yasakHarfler.has(harf)) {
+                yasakHarfler.delete(harf);
+            } else {
+                yasakHarfler.add(harf);
+            }
+            
+            filtreBilgisiniGuncelle();
+            kelimeleriYukle();
+        }
+
+        function filtreBilgisiniGuncelle() {
+            const filtreBilgisiEl = document.getElementById('filtreBilgisi');
+            const aktifFiltrelerEl = document.getElementById('aktifFiltreler');
+            const yasakHarflerEl = document.getElementById('yasakHarfler');
+            
+            if (seciliPozisyonlar.size === 0 && yasakHarfler.size === 0) {
+                filtreBilgisiEl.style.display = 'none';
+                return;
+            }
+            
+            filtreBilgisiEl.style.display = 'block';
+            aktifFiltrelerEl.innerHTML = '';
+            yasakHarflerEl.innerHTML = '';
+            
+            // Pozisyon filtreleri
+            if (seciliPozisyonlar.size > 0) {
+                const pozisyonBaslik = document.createElement('div');
+                pozisyonBaslik.style.fontWeight = 'bold';
+                pozisyonBaslik.style.marginBottom = '5px';
+                pozisyonBaslik.textContent = 'Pozisyonda Olması Gereken Harfler:';
+                aktifFiltrelerEl.appendChild(pozisyonBaslik);
+                
+                Array.from(seciliPozisyonlar.entries())
+                    .sort((a, b) => a[0] - b[0])
+                    .forEach(([pozisyon, harf]) => {
+                        const filtreDiv = document.createElement('div');
+                        filtreDiv.className = 'aktif-filtre';
+                        filtreDiv.textContent = `Pozisyon ${pozisyon + 1}: ${harf}`;
+                        aktifFiltrelerEl.appendChild(filtreDiv);
+                    });
+            }
+            
+            // Yasak harfler
+            if (yasakHarfler.size > 0) {
+                const yasakBaslik = document.createElement('div');
+                yasakBaslik.style.fontWeight = 'bold';
+                yasakBaslik.style.marginBottom = '5px';
+                yasakBaslik.style.marginTop = '10px';
+                yasakBaslik.textContent = 'Kullanılmaması Gereken Harfler:';
+                yasakHarflerEl.appendChild(yasakBaslik);
+                
+                Array.from(yasakHarfler)
+                    .sort()
+                    .forEach(harf => {
+                        const yasakDiv = document.createElement('div');
+                        yasakDiv.className = 'yasak-filtre';
+                        yasakDiv.textContent = harf;
+                        yasakHarflerEl.appendChild(yasakDiv);
+                    });
+            }
+            
+            // Tüm harf kutularını güncelle
+            document.querySelectorAll('.harf-kutusu').forEach(kutu => {
+                kutu.classList.remove('secili', 'yasak');
+                const poz = parseInt(kutu.dataset.pozisyon);
+                const harf = kutu.dataset.harf;
+                if (seciliPozisyonlar.has(poz) && seciliPozisyonlar.get(poz) === harf) {
+                    kutu.classList.add('secili');
+                } else if (yasakHarfler.has(harf)) {
+                    kutu.classList.add('yasak');
+                }
+            });
+        }
+
+        function filtreleriTemizle() {
+            seciliPozisyonlar.clear();
+            yasakHarfler.clear();
+            filtreBilgisiniGuncelle();
+            kelimeleriYukle();
+        }
+
+        function showError(message) {
+            const errorEl = document.getElementById('error');
+            errorEl.textContent = message;
+            errorEl.style.display = 'block';
+        }
+    </script>
+}
